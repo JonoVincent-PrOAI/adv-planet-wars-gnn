@@ -71,10 +71,22 @@ def ppo_args():
     parser.add_argument('--noop_penalty', type=float, default=0.05, help='penalty for doing nothing action when there are possible actions')
     parser.add_argument('--reward_type', type=str, default="score_delta", choices=["score_delta", "ship_delta", "adversarial"], help='type of reward to use')
     add_bool_arg(parser=parser, name='normalize_features', default=False, help='if toggled, features will be normalized using running mean and std normalization (only for gnn agent)')
-
+    parser.add_argument('--win_threshold', default = 0.9, type = float, help='win rate required for progressing to next lesson in curriculum')
     # Opponent configuration
     parser.add_argument('--opponent_type', type=str, default="passive", help='type of opponent to train against')
-    parser.add_argument('--curriculum_opponents', nargs='*', type=str, default=['passive', 'random', 'careful_random', 'greedy', 'better_greedy', 'galactic'], help='list of (opponent_type, win_rate_threshold) tuples for curriculum learning')
+    parser.add_argument(
+            '--curriculum_opponents',
+            type=json.loads,
+            default=[
+                ['passive'],
+                ['random'],
+                ['careful_random'],
+                ['greedy'],
+                ['better_greedy'],
+                ['galactic']
+            ],
+            help='2D list of opponent pools per lesson, e.g. \'[["passive"], ["greedy", "better_greedy"]]\''
+        )    
     parser.add_argument('--opponent_baselines', nargs='*', type=str, default=['better_greedy', 'galactic'], help='list of baseline opponents to use for self-play.')
     parser.add_argument('--self_play', type=str, default=None, choices=["naive", "buffer", "baseline_buffer"], help='self-play strategy to use, if applicable')
     parser.add_argument('--fixed_weight_opponent_type', type=str, default= 'gnn', help='agetn type of fixed weight opponent')
