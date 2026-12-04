@@ -173,6 +173,7 @@ def make_env(env_id, idx, capture_video, run_name, device, args, opponent_type=N
     return thunk
 
 def make_vector_env(env_id, capture_video, run_name, device, args, opponent_pool=None, self_play=None):
+    print(opponent_pool)
     thunks = []
     for i in range(args.num_envs):
         # Sample or cycle through the current lesson's opponent pool for environment i
@@ -425,7 +426,6 @@ if __name__ == "__main__":
             start_iteration = state_dict['iteration'] + 1
 
     for iteration in range(start_iteration, args.num_iterations + 1):
-        print('Opponent: ' + str(args.opponent_type))
         if args.anneal_ent_coef:
             frac = 0.5+np.cos(np.pi * (iteration - 1) / args.num_iterations) / 2.0
             ent_coef = frac * ent_coef
