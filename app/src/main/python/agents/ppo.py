@@ -29,6 +29,7 @@ from torch.utils.tensorboard import SummaryWriter
 
 from gym_utils.gym_wrapper import PlanetWarsForwardModelEnv, PlanetWarsForwardModelGNNEnv
 from core.game_state import Player, GameParams
+from agents.planet_wars_agent import PlanetWarsPlayer
 from agents.mlp import PlanetWarsAgentMLP
 from agents.edge_mlp import PlanetWarsAgentEdgeMLP
 from agents.edge_gnn import PlanetWarsAgentEdgeGNN
@@ -49,29 +50,6 @@ from config_files.arguments import ppo_args
 from gym_utils.graph_normalize_wrapper import NormalizeGraphObservation, NormalizeMLPObservation
 
 
-'''
-At 17,000,000 timesteps, with 32 envs and 2048 steps
-if save every 250 you only lose 9 iters every cycle,
-and could have a consistent LR. Try it on target_13
-
-if ~timesteps per day = 20,000,000
-save_point = 20,000,000 / (num_envs * num_steps)
-which is roughly 300
-at 19,000,000 its only 289
-
-import time
-start_time = time.time()
-main()
-print("--- %s seconds ---" % (time.time() - start_time))
-have arg for time_limit, save 1 hour before time limit
-if there's 300 over 24 hours
-12.5 an hour, or one every 4 minutes 
-save every 30 minutes is safe
-whatever time you pick the bound on lost compute is:
-time_per_iter + interval 
-so it's interval + ~5mins
-'''
-
 
 def get_opponent_from_string(opponent_tye):
     if opponent_tye == "better_greedy":
@@ -81,7 +59,7 @@ def get_opponent_from_string(opponent_tye):
     else:
         raise ValueError(f"Unknown opponent type: {opponent_tye}")
 
-def make_env(env_id, idx, capture_video, run_name, device, args, self_play=None):
+def make_env(env_id, idx, capture_video, run_name, device, args, opponent_type=None, self_play=None):
     def thunk():        
         if args.num_planets is None:
             num_planets = np.random.randint(args.num_planets_min, args.num_planets_max + 1)
@@ -117,7 +95,6 @@ def make_env(env_id, idx, capture_video, run_name, device, args, self_play=None)
                 self_play= self_play if args.self_play else None
             )
         elif env_id == "PlanetWarsForwardModelGNN":
-
             env = PlanetWarsForwardModelGNNEnv(
                 args,
                 controlled_player=Player.Player1,
@@ -126,52 +103,57 @@ def make_env(env_id, idx, capture_video, run_name, device, args, self_play=None)
                 game_params=game_params,
                 self_play= self_play if args.self_play else None
             )
-        if args.opponent_type == "greedy":
+
+        # Use the passed opponent_type override, fallback to args.opponent_type
+        curr_opp = opponent_type if opponent_type is not None else args.opponent_type
+
+        if curr_opp == "greedy":
             env.set_opponent_policy(GreedyPolicy(game_params=env.game_params, player=Player.Player2))
-        elif args.opponent_type == "passive":
+        elif curr_opp == "passive":
             opponent = PassiveAgent()
             opponent.prepare_to_play_as(params=GameParams(**env.game_params), player=Player.Player2)
             env.set_opponent_policy(opponent)
-        elif args.opponent_type == "random":
+        elif curr_opp == "random":
             env.set_opponent_policy(RandomPolicy(game_params=env.game_params, player=Player.Player2))
-        elif args.opponent_type == "focus":
+        elif curr_opp == "focus":
             env.set_opponent_policy(FocusPolicy(game_params=env.game_params, player=Player.Player2))
-        elif args.opponent_type == "defensive":
+        elif curr_opp == "defensive":
             env.set_opponent_policy(DefensivePolicy(game_params=env.game_params, player=Player.Player2))
-        elif args.opponent_type == "careful_random":
+        elif curr_opp == "careful_random":
             opponent = CarefulRandomAgent()
             opponent.prepare_to_play_as(params=GameParams(**env.game_params), player=Player.Player2)
             env.set_opponent_policy(opponent)
-        elif args.opponent_type == "better_greedy":
+        elif curr_opp == "better_greedy":
             opponent = BetterGreedyHeuristicAgent()
             opponent.prepare_to_play_as(params=GameParams(**env.game_params), player=Player.Player2)
             env.set_opponent_policy(opponent)
-        elif args.opponent_type == "aggressive_greedy":
+        elif curr_opp == "aggressive_greedy":
             opponent = AggressiveGreedyHeuristicAgent()
             opponent.prepare_to_play_as(params=GameParams(**env.game_params), player=Player.Player2)
             env.set_opponent_policy(opponent)
-        elif args.opponent_type == "galactic":
+        elif curr_opp == "galactic":
             opponent = GalacticArmada()
             opponent.prepare_to_play_as(params=GameParams(**env.game_params), player=Player.Player2)
             env.set_opponent_policy(opponent)
-        elif args.opponent_type == 'titans':
+        elif curr_opp == "titans":
             opponent = TeamTitan()
             opponent.prepare_to_play_as(params=GameParams(**env.game_params), player=Player.Player2)
             env.set_opponent_policy(opponent)
-        elif args.opponent_type == "fixed_weight" :
-            
+        elif curr_opp == "self_play" or curr_opp == "baseline_buffer":
+            if self_play is not None:
+                opponent = self_play.get_opponent()
+                opponent.prepare_to_play_as(params=GameParams(**env.game_params), player=Player.Player2)
+                env.set_opponent_policy(opponent)
+        elif curr_opp == "fixed_weight":
             if args.fixed_weight_opponent_type == "gnn":
                 opponent_agent = PlanetWarsAgentGNN(args).to(args.opponent_device)
                 opponent_agent = torch.compile(opponent_agent, dynamic=True)
-
-            elif args.fixed_weight_opponent_typ == "edge_mlp":
+            elif args.fixed_weight_opponent_type == "edge_mlp":
                 opponent_agent = PlanetWarsAgentEdgeMLP(args).to(args.opponent_device)
                 opponent_agent = torch.compile(opponent_agent)
-
             elif args.fixed_weight_opponent_type == "mlp":
                 opponent_agent = PlanetWarsAgentMLP(args).to(args.opponent_device)
                 opponent_agent = torch.compile(opponent_agent)
-
             elif args.fixed_weight_opponent_type == "edge_gnn":
                 opponent_agent = PlanetWarsAgentEdgeGNN(args).to(args.opponent_device)
                 opponent_agent = torch.compile(opponent_agent, dynamic=True)
@@ -186,27 +168,35 @@ def make_env(env_id, idx, capture_video, run_name, device, args, self_play=None)
         env = PlanetWarsActionWrapper(env, num_planets, args.use_adjacency_matrix, args.flatten_observation, device, node_feature_dim=args.node_feature_dim)
         env = gym.wrappers.RecordEpisodeStatistics(env)
         env = gym.wrappers.NormalizeReward(env, gamma=args.gamma)
-        # env = NormalizeGraphObservation(env, node_feature_dim=args.node_feature_dim, edge_feature_dim=5)
         return env
 
     return thunk
 
-def make_vector_env(env_id, capture_video, run_name, device, args, self_play=None):
+def make_vector_env(env_id, capture_video, run_name, device, args, opponent_pool=None, self_play=None):
+    thunks = []
+    for i in range(args.num_envs):
+        # Sample or cycle through the current lesson's opponent pool for environment i
+        if opponent_pool and isinstance(opponent_pool, list):
+            opp_type = opponent_pool[i % len(opponent_pool)]
+        else:
+            opp_type = args.opponent_type
+
+        thunks.append(make_env(env_id, i, capture_video, run_name, device, args, opponent_type=opp_type, self_play=self_play))
+
     if args.use_async and "gnn" in args.agent_type:
-        envs = gym.vector.AsyncVectorEnv([make_env(env_id, i, capture_video, run_name, device, args, self_play=self_play) for i in range(args.num_envs)], shared_memory=False)
-        if args.normalize_features:
-            envs = NormalizeGraphObservation(envs, clip=10.0, training=True)
-        return envs
+        envs = gym.vector.AsyncVectorEnv(thunks, shared_memory=False)
     elif (not args.use_async) and "gnn" in args.agent_type:
-        envs = gym.vector.SyncVectorEnv([make_env(env_id, i, capture_video, run_name, device, args, self_play=self_play) for i in range(args.num_envs)])
-        if args.normalize_features:
+        envs = gym.vector.SyncVectorEnv(thunks)
+    else:
+        envs = gym.vector.AsyncVectorEnv(thunks)
+
+    if args.normalize_features:
+        if "gnn" in args.agent_type:
             envs = NormalizeGraphObservation(envs, clip=10.0, training=True)
-        return envs
-    elif "gnn" not in args.agent_type:
-        envs = gym.vector.AsyncVectorEnv([make_env(env_id, i, capture_video, run_name, device, args, self_play=self_play) for i in range(args.num_envs)])
-        if args.normalize_features:
+        else:
             envs = NormalizeMLPObservation(envs, clip=10.0, training=True)
-        return envs
+            
+    return envs
     
 class PlanetWarsActionWrapper(gym.Wrapper):
     """Wrapper to flatten the tuple action space for Planet Wars"""
@@ -519,32 +509,17 @@ if __name__ == "__main__":
                         recent_win_rate = np.mean(win_rate[-150:]) if len(win_rate) >= 50 else np.mean(win_rate) if win_rate else 0.0
                         writer.add_scalar("charts/win_rate", recent_win_rate, global_step)
                         writer.add_scalar("charts/lesson_number", lesson_number, global_step)
-                        #TODO Only performs self-play and curriculum learning if not doing fixed_weight
-                        if args.opponent_type != 'fixed_weight':
-                            # Reset curriculum step if win rate is good and move to next curriculum step
-                            if recent_win_rate >= 0.9 and lesson_episode_count >= 50 and not args.self_play and lesson_number < args.curriculum_opponents.__len__()-1:
-                                args.opponent_type = args.curriculum_opponents[lesson_number + 1]  # Switch to next baseline opponent
-                                print(f"Lesson completed in {curriculum_step} steps, switching to lesson {lesson_number} with opponent type '{args.opponent_type}'")
-                                curriculum_step = 0
-                                lesson_episode_count = 0
-                                lesson_number += 1
-                                if args.normalize_features:
-                                    env_stats = envs.get_stats()
-                                envs.close()
-                                envs = make_vector_env(env_id=args.env_id, capture_video=args.capture_video, run_name=args.run_name, device=device, args=args, self_play=self_play)
-                                if args.normalize_features:
-                                    envs.load_stats(env_stats)  
-                            if (recent_win_rate >= 0.8 and lesson_episode_count >= 50) and not args.self_play and lesson_number == args.curriculum_opponents.__len__()-1:
-                                args.self_play = "baseline_buffer"  # Switch to self-play
-                                self_play_wr = 0.7
-                                self_play = get_self_play_class(args.self_play)(player_id=2)
-                                print(f"Lesson completed in {curriculum_step} steps, switching to self-play with self-play type '{args.self_play}'.")
-                                curriculum_step = 0
-                                lesson_episode_count = 0
-                                args.opponent_type = None
-                                lesson_number += 1
 
-                                #Save the model after switching to self-play
+
+                        #Increments lesson number and adds new self play opponent if necessary
+                        print(f'Win rate: {recent_win_rate}, required: {args.win_threshold}, episodes in lesson: {lesson_episode_count}')
+                        if recent_win_rate >= args.win_threshold and lesson_episode_count >= 50 :
+
+                            print(f"Lesson completed in {curriculum_step} steps, switching to lesson {lesson_number} with opponent type '{args.opponent_type}'")
+                            #Lesson number only increases when there is another lesson in curriculum
+                            if lesson_number < args.curriculum_opponents.__len__()-1:
+                                lesson_number += 1
+                                lesson_episode_count = 0
                                 env_stats = envs.get_stats() if args.normalize_features else None
                                 torch.save({
                                     'iteration': iteration,
@@ -554,32 +529,39 @@ if __name__ == "__main__":
                                     'scheduler_state_dict': scheduler.state_dict() if args.anneal_lr else None,
                                     'env_stats': env_stats
                                 }, f"models/{args.run_name}_galactic.pt")
-                                if args.track:
-                                    wandb.save(f"models/{args.run_name}_galactic.pt")
-                                
-                                if args.normalize_features:
-                                    env_stats = envs.get_stats()
-                                envs.close()
-                                self_play.add_opponent(TorchAgentGNN(model=agent.copy_as_opponent(), device=args.opponent_device))
-                                args.use_async=False
-                                envs = make_vector_env(env_id=args.env_id, capture_video=args.capture_video, run_name=args.run_name, device=device, args=args, self_play=self_play)
-                                
-                                if args.normalize_features:
-                                    envs.load_stats(env_stats)
-                                envs.reset()
+                                print(f"Switching to lesson {lesson_number} with opponent types '{args.curriculum_opponents[lesson_number]}'")
 
-                            if (recent_win_rate >= self_play_wr and lesson_episode_count >= 50 and args.self_play):
-                                print(f"Lesson completed in {curriculum_step} steps, updating opponent policy in self-play.")
-                                curriculum_step = 0
-                                lesson_episode_count = 0
-                                lesson_number += 1
+                            current_lesson_pool = args.curriculum_opponents[lesson_number]
+
+                            # Handle self-play activation if the current lesson pool includes self-play
+                            if any("self_play" in str(op) or op == "baseline_buffer" for op in current_lesson_pool):
+                                args.self_play = "baseline_buffer"
+                                if self_play is None:
+                                    self_play = get_self_play_class(args.self_play)(player_id=2)
+                                # Update self-play opponent pool with current model weights
                                 self_play.add_opponent(TorchAgentGNN(model=agent.copy_as_opponent(), device=args.opponent_device))
-                                if args.normalize_features:
-                                    env_stats = envs.get_stats()
-                                envs = make_vector_env(env_id=args.env_id, capture_video=args.capture_video, run_name=args.run_name, device=device, args=args, self_play=self_play)
-                                if args.normalize_features:
-                                    envs.load_stats(env_stats)
-                                envs.reset()
+                                args.use_async = False
+                            else:
+                                args.self_play = None
+
+                            if args.num_envs < len(current_lesson_pool):
+                                raise ValueError(
+                                    f"Configuration Error: num_envs ({args.num_envs}) is less than the "
+                                    f"number of opponent types in lesson {lesson_number} pool ({len(current_lesson_pool)}). "
+                                    f"Increase num_envs or reduce the opponent pool size."
+                                )
+
+                            #Instances new envs, where each env has one of the opponents selected from the current lesson pool
+                            envs.close()
+                            envs = make_vector_env(
+                                env_id=args.env_id, 
+                                capture_video=args.capture_video, 
+                                run_name=args.run_name, 
+                                device=device, 
+                                args=args, 
+                                opponent_pool=current_lesson_pool,
+                                self_play=self_play
+                            )
 
         # Bootstrap value if not done
         with torch.no_grad():
