@@ -10,7 +10,7 @@ if not "../" in sys.path:
     sys.path.append('../')
 if not "./" in sys.path:
     sys.path.append('./')
-import gym
+import gymnasium as gym
 from torch_geometric.data import Data as PyGData
 from torch_geometric.data import Batch as PyGBatch
 from torch_geometric.utils import to_dense_batch
