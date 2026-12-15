@@ -602,7 +602,7 @@ if __name__ == "__main__":
                     break
 
         if games_played < args.num_games:
-
+            print(games_played)
             #Switches agent -> player mapping after each game
             if env.unwrapped.controlled_player == Player.Player1:
                 env = make_env(
